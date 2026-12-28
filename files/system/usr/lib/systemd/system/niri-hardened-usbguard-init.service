@@ -1,0 +1,12 @@
+[Unit]
+Description=Allow USB devices present at first boot
+Before=usbguard.service
+ConditionPathExists=/usr/bin/usbguard
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /usr/libexec/niri-hardened/usbguard-init.sh
+
+[Install]
+WantedBy=multi-user.target

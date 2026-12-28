@@ -68,17 +68,15 @@ It downloads the image and writes it. It stops if the EFI partition has no `.efi
 - Username: the name you chose
 - Password: `niri`
 
-Change that password right away:
-
-```bash
-passwd
-```
+A terminal opens and asks you to change that password. It comes back every login until `passwd` succeeds.
 
 You are then in Niri.
 
 - Super+T opens a terminal
 - Super+D opens the app launcher
 - Super+Alt+L locks the screen
+
+The screen locks after 2 minutes. The monitors turn off after 3.
 
 ## 6. Secure Boot, after the first login
 
@@ -89,6 +87,22 @@ Leave the firmware in setup mode until you have logged in once. The certificate 
 `/usr/share/niri-hardened/uki/keys/db.der`
 
 Enroll that certificate in the firmware db, and set a Platform Key you control, before you turn Secure Boot enforcement on.
+
+## What is turned off
+
+This is still not secureblue. The extra lock-down on top of their securecore image:
+
+| What | Setting |
+| --- | --- |
+| Secrets | oo7 (Rust), not gnome-keyring |
+| Session | niri, greetd, and alacritty are Rust. Waybar, fuzzel, mako, and swaylock stay, because Fedora does not ship a Rust build of them. Nothing is installed from crates.io. |
+| Graphics | Intel only. NVIDIA, Nouveau, and Xwayland are absent. |
+| SMT | Off. `nosmt=force` is inside the signed UKI, not a switch you can leave off. |
+| 32-bit | Off. Steam and other 32-bit programs will not run. |
+| USB | Devices plugged in at first boot are allowed. A new device is blocked until you allow it: `run0 usbguard list-devices` then `run0 usbguard allow-device ID`. If the policy step fails, USBGuard does not start, so the keyboard is not locked out. |
+| Bluetooth, printing, mDNS, location | Masked, and Bluetooth is also blacklisted. |
+| SSH | Masked. To turn it on: `run0 systemctl unmask --now sshd`. |
+| Core dumps | Not stored. |
 
 ## Do not
 
