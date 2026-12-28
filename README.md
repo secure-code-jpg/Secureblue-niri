@@ -61,7 +61,9 @@ sudo bash uki/install.sh
 | Disk encryption? | `Y` unless you do not want it. Remember this passphrase. It is not your login password. |
 | Username | A normal name. Not `root`. |
 
-It downloads the image and writes it. It stops if the EFI partition has no `.efi` file. When it says it is finished, press Enter to reboot and unplug the USB stick.
+Before asking for a disk, the installer downloads a temporary compressed copy of the image and verifies it with the configured signature policy. A missing or rejected image stops the installer before disk erasure. This needs temporary space for the compressed image in `/var/tmp` on the live system. If there is insufficient space, mount separate scratch storage (not the disk you intend to erase) and run, for example, `sudo PREFLIGHT_TMPDIR=/path/to/scratch bash uki/install.sh`. The temporary copy is removed before disk selection.
+
+After confirmation it downloads the same verified digest into the target's storage and installs it; a later network or disk failure can still interrupt installation. It stops if the EFI partition has no `.efi` file. When it says it is finished, press Enter to reboot and unplug the USB stick.
 
 ## 5. Log in
 
