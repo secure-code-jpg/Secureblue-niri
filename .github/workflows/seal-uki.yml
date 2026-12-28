@@ -1,0 +1,64 @@
+name: seal-uki
+on:
+  workflow_call:
+    inputs:
+      image:
+        type: string
+        required: true
+      base_tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      image:
+        type: string
+        default: niri-main-hardened
+      base_tag:
+        type: string
+        default: latest
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+jobs:
+  seal:
+    name: Build signed UKI image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Write signing keys
+        env:
+          UKI_DB_KEY: ${{ secrets.UKI_DB_KEY }}
+          UKI_DB_CRT: ${{ secrets.UKI_DB_CRT }}
+          UKI_PCR_KEY: ${{ secrets.UKI_PCR_KEY }}
+        run: bash uki/create-uki-keys.sh
+
+      - name: Install buildah
+        run: sudo apt-get update && sudo apt-get install -y buildah
+
+      - name: Log in to GHCR
+        run: buildah login -u "${{ github.actor }}" -p "${{ github.token }}" ghcr.io
+
+      - name: Seal
+        env:
+          IMAGE: ${{ inputs.image || 'niri-main-hardened' }}
+          BASE_TAG: ${{ inputs.base_tag || 'latest' }}
+        run: bash uki/seal.sh
+
+      - name: Sign the sealed image
+        uses: sigstore/cosign-installer@v3
+      - name: Cosign
+        env:
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
+          IMAGE: ${{ inputs.image || 'niri-main-hardened' }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SIGNING_SECRET" > cosign.key
+          chmod 600 cosign.key
+          cosign sign --yes --key cosign.key \
+            "ghcr.io/${GITHUB_REPOSITORY_OWNER}/${IMAGE}:latest-uki"
+          rm -f cosign.key

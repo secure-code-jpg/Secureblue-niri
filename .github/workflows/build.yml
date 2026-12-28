@@ -1,0 +1,50 @@
+name: bluebuild
+on:
+  schedule:
+    - cron: "00 08 * * *"
+  push:
+    paths-ignore:
+      - "**.md"
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  bluebuild:
+    name: Build userspace image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+    steps:
+      - name: Build Custom Image
+        id: build
+        uses: blue-build/github-action@v1.13
+        with:
+          recipe: recipe.yml
+          cosign_private_key: ${{ secrets.SIGNING_SECRET }}
+          registry_token: ${{ github.token }}
+          pr_event_number: ${{ github.event.number }}
+          maximize_build_space: true
+      - name: Image ref
+        id: ref
+        if: github.event_name != 'pull_request'
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER}/niri-main-hardened:latest" >> "$GITHUB_OUTPUT"
+
+  seal:
+    name: Seal UKI
+    needs: bluebuild
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/seal-uki.yml
+    with:
+      image: niri-main-hardened
+      base_tag: latest
+    secrets: inherit

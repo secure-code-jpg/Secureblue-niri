@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
+# Unofficial derivative. Not a secureblue image.
+# The bootable ref is the sealed UKI tag (:latest-uki), produced after this recipe.
+name: niri-main-hardened
+description: >
+  Intel-only Niri session on secureblue's securecore hardening.
+  No GNOME, KDE, Sway, NVIDIA, or Xwayland. Shipped as a signed UKI.
+
+base-image: ghcr.io/secureblue/securecore-main-hardened
+image-version: latest
+
+platforms:
+  - linux/amd64
+
+modules:
+  - type: script
+    scripts:
+      - session-guard.sh
+
+  - type: dnf
+    install:
+      install-weak-deps: false
+      exclude:
+        - xwayland-satellite
+        - xorg-x11-server-Xwayland
+        - xdg-desktop-portal-wlr
+      packages:
+        - niri
+        - greetd
+        - waybar
+        - fuzzel
+        - alacritty
+        - mako
+        - swaylock
+        - swayidle
+        - wl-clipboard
+        - pipewire
+        - pipewire-pulseaudio
+        - pipewire-alsa
+        - wireplumber
+        - xdg-desktop-portal
+        - xdg-desktop-portal-gtk
+        - xdg-desktop-portal-gnome
+        - gnome-keyring
+        - polkit
+        - polkit-gnome
+        - intel-media-driver
+        - libva-utils
+        - mesa-dri-drivers
+        - mesa-vulkan-drivers
+        - google-noto-sans-fonts
+        - google-noto-sans-mono-fonts
+        - google-noto-color-emoji-fonts
+        - flatpak
+        - bubblejail
+        - fscrypt
+        - fzf
+        - pam-u2f
+        - pam_yubico
+        - pamu2fcfg
+        - yubikey-manager
+        - usbguard
+        - usbguard-notifier
+        - libmtp
+        - gvfs-mtp
+        - setools
+
+  - type: script
+    scripts:
+      - install-trivalent.sh
+      - strip-x11.sh
+
+  - type: files
+    files:
+      - source: system
+        destination: /
+
+  - type: systemd
+    system:
+      enabled:
+        - greetd.service
+    user:
+      enabled:
+        - pipewire.service
+        - pipewire-pulse.service
+        - wireplumber.service
+
+  - type: default-flatpaks
+    configurations:
+      - scope: user
+
+  - type: signing
