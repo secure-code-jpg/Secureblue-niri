@@ -21,6 +21,11 @@ secret_args=(
 )
 common=(--skip-unused-stages=false --security-opt=label=disable)
 
+# Temporary host directory for the /run/src bind mounts used by chunkah and uki stages.
+src_dir=$(mktemp -d)
+trap 'rm -rf "${src_dir}"' EXIT
+volume_arg=(--volume "${src_dir}:/run/src")
+
 buildah bud "${common[@]}" \
   --build-arg "BASE=${base}" \
   --tag "${image}-kernel:${base_tag}-uki" \
@@ -31,7 +36,7 @@ buildah bud "${common[@]}" "${secret_args[@]}" \
   --file uki/Containerfile.systemd-boot .
 
 buildah bud "${common[@]}" "${secret_args[@]}" \
-  --volume /run/src \
+  "${volume_arg[@]}" \
   --tag "${image}-addons:${base_tag}-uki" \
   --file uki/Containerfile.addons .
 
@@ -39,14 +44,14 @@ buildah bud "${common[@]}" \
   --build-arg "BASE=${base}" \
   --build-arg "SYSTEMDBOOT=${image}-systemd-boot:${base_tag}-uki" \
   --build-arg "UKIADDONS=${image}-addons:${base_tag}-uki" \
-  --volume /run/src \
+  "${volume_arg[@]}" \
   --tag "${image}-base:${base_tag}-uki" \
   --file uki/Containerfile.base .
 
 buildah bud "${common[@]}" "${secret_args[@]}" \
   --build-arg "BASE=${image}-base:${base_tag}-uki" \
   --build-arg "KERNEL=${image}-kernel:${base_tag}-uki" \
-  --volume /run/src \
+  "${volume_arg[@]}" \
   --tag "${repo}:${base_tag}-uki" \
   --tag "${repo}:uki" \
   --file uki/Containerfile.uki .
