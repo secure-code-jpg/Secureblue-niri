@@ -43,9 +43,6 @@ modules:
         - xdg-desktop-portal
         - xdg-desktop-portal-gtk
         - xdg-desktop-portal-gnome
-        - polkit
-        - polkit-gnome
-        - intel-media-driver
         - mesa-dri-drivers
         - mesa-vulkan-drivers
         - google-noto-sans-fonts
@@ -56,7 +53,6 @@ modules:
         - fscrypt
         - pam-u2f
         - pamu2fcfg
-        - usbguard
 
   - type: script
     scripts:
