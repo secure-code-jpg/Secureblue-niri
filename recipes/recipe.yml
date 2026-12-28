@@ -57,12 +57,15 @@ modules:
   - type: script
     scripts:
       - install-trivalent.sh
-      - assemble-niri-config.sh
 
   - type: files
     files:
       - source: system
         destination: /
+
+  - type: script
+    scripts:
+      - assemble-niri-config.sh
 
   - type: systemd
     system:
