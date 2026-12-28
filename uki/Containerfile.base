@@ -20,7 +20,7 @@ RUN --mount=type=tmpfs,target=/run \
     --mount=type=tmpfs,target=/tmp \
     --mount=type=tmpfs,target=/var \
     --mount=type=bind,from=scripts,src=/,target=/run/scripts \
-    /run/scripts/prepare-rootfs.sh
+    bash /run/scripts/prepare-rootfs.sh
 
 COPY --from=systemd-boot /systemd-bootx64.efi /usr/lib/systemd/boot/efi/systemd-bootx64.efi
 
@@ -35,7 +35,7 @@ RUN --mount=type=bind,from=scripts,src=/,target=/run/scripts \
 
 FROM rootfs-base as rootfs
 RUN --mount=type=bind,from=scripts,src=/,target=/run/scripts \
-    /run/scripts/remove-kernel-initrd.sh
+    bash /run/scripts/remove-kernel-initrd.sh
 
 FROM quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523 AS chunkah
 RUN --mount=from=rootfs,src=/,target=/chunkah,ro \
