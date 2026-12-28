@@ -1,5 +1,1 @@
-// niri-main-hardened system config.
-// Based on niri 26.04 resources/default-config.kdl (GPL-3.0-or-later).
-// Changes: Xwayland forced off, Wayland-only toolkits, Intel VA-API,
-// oo7 for secrets, lock at two minutes, password managers blocked from capture.
-// Used from /etc/niri/config.kdl when ~/.config/niri/config.kdl does not exist.
+PLACEHOLDER
