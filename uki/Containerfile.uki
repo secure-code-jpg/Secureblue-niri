@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Secureblue Authors
+# SPDX-FileCopyrightText: Timothée Ravier <tim@siosm.fr>
+#
+# SPDX-License-Identifier: Apache-2.0 AND CC0-1.0
+
+ARG BASE=overridden
+ARG KERNEL=overridden
+
+FROM scratch as scripts
+COPY uki/scripts /
+
+FROM $KERNEL as kernel
+
+FROM $BASE as rootfs
+
+FROM rootfs as initramfs
+RUN --mount=type=tmpfs,target=/run \
+    --mount=type=tmpfs,target=/tmp \
+    --mount=type=tmpfs,target=/var/tmp \
+    --mount=type=bind,from=scripts,src=/,target=/run/scripts \
+    /run/scripts/rebuild-initrd.sh
+
+FROM docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c as sealed-uki
+RUN --mount=type=tmpfs,target=/run \
+    --mount=type=tmpfs,target=/tmp \
+    --mount=type=tmpfs,target=/var \
+    <<EORUN
+set -euxo pipefail
+dnf install -y systemd-ukify sbsigntools jq
+dnf install -y --refresh bootc
+EORUN
+
+COPY --from=kernel /vmlinuz /vmlinuz
+COPY --from=initramfs /initramfs /initramfs
+RUN --mount=type=tmpfs,target=/run \
+    --mount=type=tmpfs,target=/tmp \
+    --mount=type=secret,id=secureboot_key \
+    --mount=type=secret,id=secureboot_crt \
+    --mount=type=secret,id=pcr_key \
+    --mount=type=bind,from=rootfs,src=/,target=/run/target,ro \
+    --mount=type=bind,target=/run/src,ro \
+    --mount=type=bind,from=scripts,src=/,target=/run/scripts \
+    /run/scripts/uki.sh
+
+FROM rootfs as final
+COPY --from=sealed-uki /boot/EFI/Linux /boot/EFI/Linux
