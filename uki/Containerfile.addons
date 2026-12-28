@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Secureblue Authors
+#
+# SPDX-License-Identifier: Apache-2.0
+
+FROM scratch as scripts
+COPY uki/scripts /
+
+FROM docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c as builder
+
+RUN --mount=type=tmpfs,target=/run \
+    --mount=type=tmpfs,target=/tmp \
+    --mount=type=tmpfs,target=/var \
+    dnf install -y systemd-ukify sbsigntools
+
+RUN --mount=type=tmpfs,target=/run \
+    --mount=type=bind,from=scripts,src=/,target=/run/scripts \
+    --mount=type=secret,id=secureboot_key \
+    --mount=type=secret,id=secureboot_crt \
+    /run/scripts/sign-uki-addons.sh
+
+FROM scratch
+COPY --from=builder /addons/ /
