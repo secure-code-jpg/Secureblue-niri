@@ -21,10 +21,10 @@ secret_args=(
 )
 common=(--skip-unused-stages=false --security-opt=label=disable)
 
-# Temporary host directory for the /run/src bind mounts used by chunkah and uki stages.
-src_dir=$(mktemp -d)
-trap 'rm -rf "${src_dir}"' EXIT
-volume_arg=(--volume "${src_dir}:/run/src")
+# Mount the build context (repo root) as /run/src so chunkah's oci:/run/src/out
+# lands in the context directory as ./out and FROM oci:out can see it.
+# Matches secureblue's sealed-image workflow.
+volume_arg=(--volume "${PWD}:/run/src")
 
 buildah bud "${common[@]}" \
   --build-arg "BASE=${base}" \
