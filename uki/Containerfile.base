@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: Copyright 2026 The Secureblue Authors
+# SPDX-FileCopyrightText: Timothée Ravier <tim@siosm.fr>
+#
+# SPDX-License-Identifier: Apache-2.0 AND CC0-1.0
+
+ARG BASE=overridden
+ARG SYSTEMDBOOT=overridden
+ARG UKIADDONS=overridden
+
+FROM scratch as scripts
+COPY uki/scripts /
+
+FROM $SYSTEMDBOOT as systemd-boot
+
+FROM $UKIADDONS as uki-addons
+
+FROM $BASE as rootfs-base
+
+RUN --mount=type=tmpfs,target=/run \
+    --mount=type=tmpfs,target=/tmp \
+    --mount=type=tmpfs,target=/var \
+    --mount=type=bind,from=scripts,src=/,target=/run/scripts \
+    /run/scripts/prepare-rootfs.sh
+
+COPY --from=systemd-boot /systemd-bootx64.efi /usr/lib/systemd/boot/efi/systemd-bootx64.efi
+
+COPY --from=uki-addons / /usr/share/niri-hardened/uki/addons/
+COPY uki/keys/db/db.der /usr/share/niri-hardened/uki/keys/db.der
+COPY uki/keys/db/db.pem /usr/share/niri-hardened/uki/keys/db.pem
+COPY uki/keys/PCR/PCR.pem /usr/share/niri-hardened/uki/keys/PCR.pem
+
+FROM rootfs-base as lint
+RUN --mount=type=bind,from=scripts,src=/,target=/run/scripts \
+    bootc container lint --fatal-warnings --no-truncate --skip nonempty-run-tmp
+
+FROM rootfs-base as rootfs
+RUN --mount=type=bind,from=scripts,src=/,target=/run/scripts \
+    /run/scripts/remove-kernel-initrd.sh
+
+FROM quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523 AS chunkah
+RUN --mount=from=rootfs,src=/,target=/chunkah,ro \
+    --mount=type=bind,target=/run/src,rw \
+        chunkah build \
+            --max-layers 256 \
+            --prune /ostree \
+            --prune /sysroot/ostree \
+            --output oci:/run/src/out
+
+FROM oci:out as rootfs-chunked
+LABEL containers.bootc 1
+ENV container=oci
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
