@@ -19,7 +19,6 @@ modules:
     install:
       install-weak-deps: false
       exclude:
-        - xwayland-satellite
         - xorg-x11-server-Xwayland
         - xdg-desktop-portal-wlr
         - gnome-keyring
@@ -32,13 +31,16 @@ modules:
         - cups
         - bluez
         - avahi
-        - geoclue2
         - pam_yubico
         - yubikey-manager
         - usbguard-notifier
       packages:
         # Rust session. Bar, launcher, notifier, and lock have no Fedora Rust package.
+        # xwayland-satellite and geoclue2 are required by niri / xdg-desktop-portal;
+        # their services are masked so they do not run.
         - niri
+        - xwayland-satellite
+        - geoclue2
         - greetd
         - alacritty
         - oo7-daemon
@@ -96,6 +98,9 @@ modules:
         - greetd.service
         - usbguard.service
         - niri-hardened-usbguard-init.service
+      masked:
+        - geoclue.service
+        - xwayland-satellite.service
     user:
       enabled:
         - pipewire.service
