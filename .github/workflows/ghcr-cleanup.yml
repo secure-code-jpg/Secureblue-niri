@@ -1,0 +1,23 @@
+name: GHCR cleanup
+on:
+  schedule:
+    - cron: "0 9 * * *"   # daily 09:00 UTC
+  workflow_dispatch:
+
+permissions:
+  packages: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prune old niri-main-hardened versions
+        uses: vlaurin/action-ghcr-prune@v0.6.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          organization: secure-code-jpg
+          container: niri-main-hardened
+          dry-run: false
+          keep-younger-than: 7
+          keep-last: 3
+          prune-untagged: true
