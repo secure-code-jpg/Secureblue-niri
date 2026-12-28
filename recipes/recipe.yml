@@ -90,6 +90,10 @@ modules:
       - source: system
         destination: /
 
+  - type: script
+    scripts:
+      - assemble-niri-config.sh
+
   - type: systemd
     system:
       enabled:
