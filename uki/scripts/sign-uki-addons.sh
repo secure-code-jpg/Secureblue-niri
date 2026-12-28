@@ -3,24 +3,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Optional signed cmdline addons. NVIDIA and Nouveau are already denied by
-# the measured UKI command line, so there is no addon that turns them back on.
+# The hardening command line is inside the signed UKI, not an addon that can
+# be left off. Addons here are the keyboard map, plus page_table_check for
+# kernels that were built with it.
 
 set -euxo pipefail
 
 addons=(
-    "lockdown=confidentiality"
-    "ia32_emulation=0"
-    "nosmt=force"
-    "intel_iommu=on"
-    "bdev_allow_write_mounted=0"
-    "debugfs=off"
-    "efi=disable_early_pci_dma"
-    "gather_data_sampling=force"
-    "mem_encrypt=on"
-    "oops=panic"
     "page_table_check=on"
-    "module_blacklist=nouveau"
 )
 keymaps=(
     ara be bg_bds-utf8 br-abnt2 ch ch-fr cz de dk ee es fa "fi" fr gb gr hr hu

@@ -1,10 +1,12 @@
 # yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
 # Unofficial derivative. Not a secureblue image.
-# The bootable ref is the sealed UKI tag (:latest-uki), produced after this recipe.
+# The bootable ref is the sealed UKI tag (:uki), produced after this recipe.
 name: niri-main-hardened
 description: >
   Intel-only Niri session on secureblue's securecore hardening.
-  No GNOME, KDE, Sway, NVIDIA, or Xwayland. Shipped as a signed UKI.
+  Rust compositor, greeter, terminal, and secret service.
+  No GNOME shell, KDE, NVIDIA, Xwayland, Bluetooth, or printing.
+  Shipped as a signed UKI.
 
 base-image: ghcr.io/secureblue/securecore-main-hardened
 image-version: latest
@@ -24,16 +26,37 @@ modules:
         - xwayland-satellite
         - xorg-x11-server-Xwayland
         - xdg-desktop-portal-wlr
+        - gnome-keyring
+        - gnome-keyring-pam
+        - nautilus
+        - orca
+        - yelp
+        - gnome-shell
+        - gnome-software
+        - cups
+        - bluez
+        - avahi
+        - geoclue2
+        - pam_yubico
+        - yubikey-manager
+        - usbguard-notifier
       packages:
+        # Rust session. Bar, launcher, notifier, and lock have no Fedora Rust package.
         - niri
         - greetd
+        - alacritty
+        - oo7-daemon
+        - oo7-portal
+        - pam_oo7
+        - oo7-cli
         - waybar
         - fuzzel
-        - alacritty
         - mako
         - swaylock
         - swayidle
         - wl-clipboard
+        - brightnessctl
+        - playerctl
         - pipewire
         - pipewire-pulseaudio
         - pipewire-alsa
@@ -41,11 +64,9 @@ modules:
         - xdg-desktop-portal
         - xdg-desktop-portal-gtk
         - xdg-desktop-portal-gnome
-        - gnome-keyring
         - polkit
         - polkit-gnome
         - intel-media-driver
-        - libva-utils
         - mesa-dri-drivers
         - mesa-vulkan-drivers
         - google-noto-sans-fonts
@@ -54,21 +75,15 @@ modules:
         - flatpak
         - bubblejail
         - fscrypt
-        - fzf
         - pam-u2f
-        - pam_yubico
         - pamu2fcfg
-        - yubikey-manager
         - usbguard
-        - usbguard-notifier
-        - libmtp
-        - gvfs-mtp
-        - setools
 
   - type: script
     scripts:
       - install-trivalent.sh
       - strip-x11.sh
+      - mask-listeners.sh
 
   - type: files
     files:
@@ -79,6 +94,8 @@ modules:
     system:
       enabled:
         - greetd.service
+        - usbguard.service
+        - niri-hardened-usbguard-init.service
     user:
       enabled:
         - pipewire.service

@@ -1,13 +1,13 @@
 #!/usr/bin/bash
-# Fail the build on a securecore that is too old for the Fedora niri package,
+# Fail the build on a securecore that is too old for niri and oo7,
 # and refuse an NVIDIA base. amd64 only; the recipe does not build other arches.
 set -euo pipefail
 
 . /usr/lib/os-release
 case "${VERSION_ID}" in
-  44|45|46) ;;
+  45|46|47|48) ;;
   *)
-    echo "niri is in Fedora 44+. This securecore is VERSION_ID=${VERSION_ID}." >&2
+    echo "This image needs Fedora 45+ (niri and the oo7 secret service). VERSION_ID=${VERSION_ID}." >&2
     exit 1
     ;;
 esac
