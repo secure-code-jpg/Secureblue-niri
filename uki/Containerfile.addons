@@ -16,7 +16,7 @@ RUN --mount=type=tmpfs,target=/run \
     --mount=type=bind,from=scripts,src=/,target=/run/scripts \
     --mount=type=secret,id=secureboot_key \
     --mount=type=secret,id=secureboot_crt \
-    /run/scripts/sign-uki-addons.sh
+    bash /run/scripts/sign-uki-addons.sh
 
 FROM scratch
 COPY --from=builder /addons/ /
