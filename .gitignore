@@ -3,3 +3,4 @@ uki/keys/db/db.pem
 uki/keys/db/db.der
 uki/keys/PCR/PCR.key
 uki/keys/PCR/PCR.pem
+cosign.key

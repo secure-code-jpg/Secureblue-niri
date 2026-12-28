@@ -6,6 +6,7 @@
 # Adapted from secureblue's UKI installer. Installs only the sealed tag.
 # The unsealed :latest image still has a separate vmlinuz and is refused.
 
+set +x
 set -euo pipefail
 shopt -s nullglob
 cd "$(dirname "$0")"
@@ -31,106 +32,175 @@ owner="${IMAGE_OWNER:-}"
 if [[ -z "${owner}" ]]; then
     read -r -p "GHCR owner (the account that published the image): " owner
 fi
-if [[ -z "${owner}" || "${owner}" == */* ]]; then
+owner="${owner,,}"
+if [[ ! "${owner}" =~ ^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$ ]]; then
     echo "Invalid GHCR owner."
     exit 1
 fi
-owner="${owner,,}"
 
 pub="${COSIGN_PUB:-$(cd .. && pwd)/cosign.pub}"
-if [[ ! -f "${pub}" ]]; then
+if [[ ! -f "${pub}" || ! -s "${pub}" ]]; then
     echo "Missing cosign public key at ${pub}."
-    echo "The UKI tag is signed. Refusing to install an unverified image."
     exit 1
 fi
+repository="ghcr.io/${owner}/${image_name}"
+image_ref="${repository}:${ghcr_tag}"
 
-image_ref="ghcr.io/${owner}/${image_name}:${ghcr_tag}"
-echo "Install ref: ${image_ref}"
-echo "The :latest tag is not a UKI and will not be used."
+# Release only resources acquired by this invocation, in reverse order.
+stage=
+mapping_open=0
+root_mounted=0
+boot_mounted=0
+scratch_created=0
+storage_mounted=0
+swap_active=0
+cleanup() {
+    local failed=0
+    if (( swap_active )); then
+        swapoff /mnt/tmp/swap/swapfile || failed=1
+    fi
+    if (( storage_mounted )); then
+        umount /var/lib/containers/storage || failed=1
+    fi
+    if (( scratch_created && !failed )); then
+        rm -rf --one-file-system -- /mnt/tmp || failed=1
+    fi
+    if (( boot_mounted )); then
+        umount /mnt/boot || failed=1
+    fi
+    if (( root_mounted && !failed )); then
+        umount /mnt || failed=1
+    fi
+    if (( mapping_open && !failed )); then
+        cryptsetup close root || failed=1
+    fi
+    if [[ -n "${stage}" ]]; then
+        rm -rf --one-file-system -- "${stage}" || failed=1
+    fi
+    rm -rf -- "${runtime}" || failed=1
+    return "${failed}"
+}
 
-mkdir -p /etc/pki/containers /etc/containers/registries.d
-cp "${pub}" /etc/pki/containers/niri-hardened.pub
-cat >/etc/containers/policy.json <<EOF
+scratch=$(realpath -e -- "${PREFLIGHT_TMPDIR:-/var/tmp}")
+case "${scratch}/" in
+    /mnt/*|/var/lib/containers/storage/*)
+        echo "Choose scratch storage outside the installer mount points."
+        exit 1
+        ;;
+esac
+runtime=$(mktemp -d /run/niri-install.XXXXXXXX)
+trap cleanup EXIT
+stage=$(mktemp -d -- "${scratch}/niri-preflight.XXXXXXXX")
+policy="${runtime}/policy.json"
+mkdir "${runtime}/registries.d"
+cp -- "${pub}" "${runtime}/cosign.pub"
+# Use a private policy for both the registry and the staged directory.
+# Directory transports have no Docker identity, so require the exact repository.
+cat >"${policy}" <<EOF
 {
     "default": [{"type": "reject"}],
     "transports": {
         "docker": {
-            "ghcr.io/${owner}": [
-                {
-                    "type": "sigstoreSigned",
-                    "keyPath": "/etc/pki/containers/niri-hardened.pub",
-                    "signedIdentity": {"type": "matchRepository"}
-                }
-            ]
+            "${repository}": [{
+                "type": "sigstoreSigned",
+                "keyPath": "${runtime}/cosign.pub",
+                "signedIdentity": {"type": "matchRepository"}
+            }]
+        },
+        "dir": {
+            "": [{
+                "type": "sigstoreSigned",
+                "keyPath": "${runtime}/cosign.pub",
+                "signedIdentity": {"type": "exactRepository", "dockerRepository": "${repository}"}
+            }]
         }
     }
 }
 EOF
-cat >/etc/containers/registries.d/niri-hardened.yaml <<EOF
+cat >"${runtime}/registries.d/niri-hardened.yaml" <<EOF
 docker:
-  ghcr.io/${owner}:
+  ${repository}:
     use-sigstore-attachments: true
 EOF
 
-echo "Checking availability and signature before selecting a disk..."
-if ! full_ref=$(bash ./preflight-image.sh "${image_ref}" /etc/containers/policy.json); then
+echo "Checking the signature and UKI for ${image_ref} before selecting a disk..."
+if ! full_ref=$(bash ./preflight-image.sh "${image_ref}" "${policy}" "${stage}"); then
     echo "Image preflight failed. No target disk has been erased."
     echo "Check the signed image, network and temporary storage, then retry."
     exit 1
 fi
-echo "Verified install image: ${full_ref}"
 
 clear
-lsblk -o name,size,fstype,model,label
-echo
-echo "Choose a disk to install to, e.g. /dev/vda, /dev/sda or /dev/nvme0n1."
-echo "This will erase the disk."
+lsblk -o name,size,fstype,model,label,mountpoints
+echo "Choose a disk to erase, e.g. /dev/vda, /dev/sda or /dev/nvme0n1."
 echo "Verified image: ${full_ref}"
 read -r -p "Enter disk: " disk
-if [[ ! -b "${disk}" ]] || [[ $(lsblk -ndo TYPE "${disk}") != "disk" ]]; then
+disk=$(realpath -e -- "${disk}")
+if [[ "${disk}" != /dev/* || ! -b "${disk}" || $(lsblk -ndo TYPE -- "${disk}") != disk ]]; then
     echo "Invalid disk."
     exit 1
 fi
-if [[ $(lsblk -o SIZE -bnd "${disk}") -lt 30000000000 ]]; then
+size=$(lsblk -bndo SIZE -- "${disk}")
+if [[ ! "${size}" =~ ^[0-9]+$ || "${size}" -lt 32000000000 ]]; then
     echo "Disk must have a size of at least 32 GB."
     exit 1
 fi
 
-read -r -p "This will wipe ${disk}, do you wish to proceed? [y/N] " confirm_wipe
-if [[ ! "${confirm_wipe}" =~ ^[Yy] ]]; then
+read_secret() {
+    local confirmation
+    IFS= read -r -s -p "$1: " password
+    echo
+    IFS= read -r -s -p "Confirm: " confirmation
+    echo
+    if [[ ! "${password}" =~ [^[:space:]] || "${password}" != "${confirmation}" ]]; then
+        echo "Passwords must be nonempty and match."
+        exit 1
+    fi
+}
+
+echo "The login account will be added to wheel for run0."
+read -r -p "Username: " username
+if [[ "${username}" == root || ! "${username}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] ||
+    getent passwd "${username}" >/dev/null || getent group "${username}" >/dev/null; then
+    echo "Invalid or reserved username."
+    exit 1
+fi
+
+# Generate a yescrypt shadow entry before erasure, without putting a
+# password in a command argument or changing the live system's accounts.
+mkdir "${runtime}/etc"
+echo "${username}:x:1000:1000:${username}:/var/home/${username}:/bin/bash" >"${runtime}/etc/passwd"
+echo "${username}:!:0:0:99999:7:::" >"${runtime}/etc/shadow"
+unset password
+read_secret "Login password"
+printf '%s:%s\n' "${username}" "${password}" | chpasswd --prefix "${runtime}" --crypt-method YESCRYPT
+unset password
+if ! grep -Fq ':$y$' "${runtime}/etc/shadow"; then
+    echo "Could not create a yescrypt login password."
+    exit 1
+fi
+
+read -r -p "Would you like to configure disk encryption? [Y/n] " luks
+if [[ ! "${luks}" =~ ^[Nn]$ ]]; then
+    read_secret "LUKS passphrase"
+fi
+
+read -r -p "Erase all data on ${disk}? [y/N] " confirm_wipe
+if [[ ! "${confirm_wipe}" =~ ^[Yy]$ ]]; then
     echo "Wipe of ${disk} not confirmed."
     exit 1
 fi
 
-echo
-read -r -p "Would you like to configure disk encryption? [Y/n] " luks
-if [[ ! "${luks}" =~ ^[Nn] ]]; then
-    echo "Choose a LUKS encryption password."
-    read -r -s -p "Password: " password && echo
-    read -r -s -p "Confirm: " password2 && echo
-    if [[ "${password}" == "${password2}" ]]; then
-        keyfile=$(mktemp)
-        printf "%s" "${password}" >"${keyfile}"
-        unset password password2
-    else
-        echo "Passwords do not match."
-        exit 1
-    fi
+# Also catches a live USB, mounted scratch storage and active swap.
+mounts=$(lsblk -nr -o MOUNTPOINTS -- "${disk}")
+types=$(lsblk -nr -o TYPE -- "${disk}")
+if [[ -z "${types}" || -n "${mounts//[[:space:]]/}" ]] || grep -Ev '^(disk|part)$' <<<"${types}" >/dev/null ||
+    mountpoint -q /mnt || mountpoint -q /var/lib/containers/storage || [[ -e /dev/mapper/root ]]; then
+    echo "The selected disk or an installer mount point is in use."
+    exit 1
 fi
 
-cleanup() {
-    rm -rf /tmp/*
-    mount -o remount,size=1G /tmp || true
-    swapoff /mnt/tmp/swap/swapfile || true
-    umount /var/lib/containers/storage || true
-    rm -rf /mnt/tmp
-    sync
-    umount /mnt/boot/ || true
-    umount /mnt/ || true
-    cryptsetup close root || true
-}
-trap cleanup EXIT
-
+mkdir -p /mnt /var/lib/containers/storage
 wipefs -a "${disk}"
 sgdisk --zap-all "${disk}"
 
@@ -156,57 +226,66 @@ udevadm settle
 wipefs -a "/dev/disk/by-partuuid/${root_uuid}"
 wipefs -a "/dev/disk/by-partuuid/${esp_uuid}"
 
-if [[ ! "${luks}" =~ ^[Nn] ]]; then
-    cryptsetup luksFormat -q "/dev/disk/by-partuuid/${root_uuid}" "${keyfile}"
-    cryptsetup open "--key-file=${keyfile}" "/dev/disk/by-partuuid/${root_uuid}" root
-    mkfs.btrfs /dev/mapper/root
-else
-    mkfs.btrfs --force "/dev/disk/by-partuuid/${root_uuid}"
+root_device="/dev/disk/by-partuuid/${root_uuid}"
+if [[ ! "${luks}" =~ ^[Nn]$ ]]; then
+    printf '%s' "${password}" | cryptsetup luksFormat --batch-mode --key-file=- "${root_device}"
+    printf '%s' "${password}" | cryptsetup open --key-file=- "${root_device}" root
+    mapping_open=1
+    unset password
+    root_device=/dev/mapper/root
 fi
-
+mkfs.btrfs "${root_device}"
 mkfs.vfat -F 32 "/dev/disk/by-partuuid/${esp_uuid}"
 udevadm settle
 
-if [[ ! "${luks}" =~ ^[Nn] ]]; then
-    mount -o compress=zstd:1 /dev/mapper/root /mnt/
-else
-    mount -o compress=zstd:1 "/dev/disk/by-partuuid/${root_uuid}" /mnt/
-fi
-mkdir /mnt/boot/
+mount -o compress=zstd:1 "${root_device}" /mnt/
+root_mounted=1
+mkdir /mnt/boot
 mount "/dev/disk/by-partuuid/${esp_uuid}" /mnt/boot/
+boot_mounted=1
 
-mkdir -p /mnt/tmp/storage
+mkdir -m 0700 /mnt/tmp
+scratch_created=1
+mkdir /mnt/tmp/{storage,tmp,swap,empty}
 mount --bind /mnt/tmp/storage /var/lib/containers/storage
+storage_mounted=1
 chcon "system_u:object_r:container_var_lib_t:s0" /var/lib/containers/storage
-mkdir /mnt/tmp/tmp
 export TMPDIR=/mnt/tmp/tmp
-mkdir /mnt/tmp/swap
 chattr +C /mnt/tmp/swap
 fallocate -l 4G /mnt/tmp/swap/swapfile
 chmod 0600 /mnt/tmp/swap/swapfile
 mkswap /mnt/tmp/swap/swapfile
 swapon /mnt/tmp/swap/swapfile
-mount -o remount,size=4G /tmp
-mkdir /mnt/tmp/empty
+swap_active=1
 
-clear
-echo "Downloading verified image ${full_ref}..."
-podman pull --signature-policy /etc/containers/policy.json "${full_ref}"
+echo "Importing the verified image into Podman..."
+skopeo --policy "${policy}" copy --preserve-digests \
+    --digestfile "${stage}/imported" \
+    "dir:${stage}/image" "containers-storage:${full_ref}"
+if [[ $(<"${stage}/imported") != "${full_ref##*@}" ]]; then
+    echo "Imported digest does not match the verified image."
+    exit 1
+fi
+rm -rf --one-file-system -- "${stage}"
+stage=
 
 clear
 echo "Installing the UKI image..."
 podman run --pull=never --rm --privileged --pid=host --ipc=host \
     --security-opt label=type:unconfined_t \
+    --tmpfs /tmp:rw,nosuid,nodev,size=4G \
     -v /:/run/host \
     -v /dev:/dev \
     -v /mnt/tmp/empty:/run/host/mnt/tmp \
     -v /var/lib/containers:/var/lib/containers \
-    -v "/etc/pki/containers/niri-hardened.pub:/etc/pki/containers/niri-hardened.pub:ro" \
-    -v /etc/containers/policy.json:/etc/containers/policy.json:ro \
+    -v "${runtime}/cosign.pub:${runtime}/cosign.pub:ro" \
+    -v "${policy}:/etc/containers/policy.json:ro" \
+    -v "${runtime}/registries.d:/etc/containers/registries.d:ro" \
     "${full_ref}" \
     bootc install to-filesystem \
     "--source-imgref=registry:${full_ref}" \
     "--target-imgref=${image_ref}" \
+    --enforce-container-sigpolicy \
     --bootloader=systemd --composefs-backend --skip-finalize \
     /run/host/mnt/
 
@@ -247,24 +326,15 @@ EOF
 mkdir -p "${etc_dir}/systemd/system/local-fs.target.wants"
 ln -s /etc/systemd/system/boot.mount "${etc_dir}/systemd/system/local-fs.target.wants/boot.mount"
 
-clear
-cat <<EOF
-Enter the login account. It is added to wheel (run0, not sudo).
-Do not choose a system name such as root.
-The first password is 'niri'. Change it after logging in.
-
-EOF
-read -r -p "Username: " username
-if [[ ! "${username}" =~ ^[a-z_][a-z0-9_-]*$ ]] || [[ "${username}" == "root" ]]; then
-    echo "Invalid username."
+if grep -Eq "^${username}:|^[^:]+:[^:]*:1000:" "${etc_dir}/passwd" "${etc_dir}/group"; then
+    echo "The login name or ID is already in use by the image."
     exit 1
 fi
-password=$(openssl passwd -6 "niri")
-last_changed=$(($(date +%s) / 86400))
-echo "${username}:x:1000:1000:${username}:/var/home/${username}:/bin/bash" >>"${etc_dir}/passwd"
-echo "${username}:${password}:${last_changed}:0:99999:7:::" >>"${etc_dir}/shadow"
+cat "${runtime}/etc/passwd" >>"${etc_dir}/passwd"
+cat "${runtime}/etc/shadow" >>"${etc_dir}/shadow"
 echo "${username}:x:1000:" >>"${etc_dir}/group"
-sed -i "s/^wheel:x:10:$/&${username}/" "${etc_dir}/group"
+sed -i -E "/^wheel:/{s/([^:])$/\1,/;s/$/${username}/;}" "${etc_dir}/group"
+grep -Eq "^wheel:[^:]*:[0-9]+:([^:]*,)?${username}$" "${etc_dir}/group"
 var_dir="/mnt/state/os/default/var"
 mkdir -p "${var_dir}/home/${username}/"
 cp -a "${etc_dir}/skel/." "${var_dir}/home/${username}/"
@@ -279,8 +349,8 @@ for uki in "${ukis[@]}"; do
     uki_names+=("$(basename "${uki}")")
 done
 
-cleanup
 trap - EXIT
+cleanup
 
 clear
 cat <<EOF
@@ -298,7 +368,6 @@ and not secureblue's Platform Key. After login, enroll
 Platform Key you control before turning Secure Boot enforcement on.
 
 Username: ${username}
-Password: niri
 
 EOF
 read -r -p "Press enter to reboot, or Ctrl+C to stay in this shell."

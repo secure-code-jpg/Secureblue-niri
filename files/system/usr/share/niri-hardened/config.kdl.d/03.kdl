@@ -146,7 +146,7 @@
 }
 
 // --- niri-main-hardened ---
-// No X11 socket. xwayland-satellite is also absent from the image.
+// Fedora's niri package requires xwayland-satellite. Keep it disabled.
 xwayland-satellite {
     off
 }
@@ -162,5 +162,4 @@ environment {
 
 spawn-at-startup "mako"
 spawn-at-startup "/usr/libexec/polkit-gnome-authentication-agent-1"
-spawn-at-startup "/usr/bin/bash" "/usr/libexec/niri-hardened/first-password.sh"
-spawn-at-startup "swayidle" "-w" "timeout" "120" "swaylock" "-f" "timeout" "180" "niri" "msg" "action" "power-off-monitors" "before-sleep" "swaylock" "-f"
+spawn-at-startup "swayidle" "-w" "timeout" "120" "swaylock -f" "timeout" "180" "niri msg action power-off-monitors" "before-sleep" "swaylock -f"

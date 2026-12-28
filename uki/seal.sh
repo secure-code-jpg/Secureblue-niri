@@ -1,42 +1,49 @@
 #!/usr/bin/env bash
-# Turn the unsealed niri-main-hardened image into the UKI image.
-# Install ref: ghcr.io/<owner>/niri-main-hardened:latest-uki
-# Do not install the unsealed :latest tag. It still has a separate vmlinuz.
+# Build the signed UKI. The workflow signs the pushed digest before promoting :uki.
 set -euo pipefail
 
 owner="${IMAGE_OWNER:-${GITHUB_REPOSITORY_OWNER:-}}"
 image="${IMAGE:-niri-main-hardened}"
 base_tag="${BASE_TAG:-latest}"
-if [[ -z "${owner}" ]]; then
-  echo "Set IMAGE_OWNER or GITHUB_REPOSITORY_OWNER." >&2
+if [[ ! "${owner}" =~ ^[a-zA-Z0-9-]+$ || "${image}" != niri-main-hardened ||
+      ! "${base_tag}" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,123}$ ]]; then
+  echo "Invalid owner, image or base tag." >&2
   exit 1
 fi
 
-base="ghcr.io/${owner}/${image}:${base_tag}"
-repo="ghcr.io/${owner}/${image}"
-secret_args=(
-  --secret "id=secureboot_key,src=${PWD}/uki/keys/db/db.key"
-  --secret "id=secureboot_crt,src=${PWD}/uki/keys/db/db.pem"
-  --secret "id=pcr_key,src=${PWD}/uki/keys/PCR/PCR.key"
+repo="ghcr.io/${owner,,}/${image}"
+digest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${repo}:${base_tag}")
+[[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+base="${repo}@${digest}"
+cosign verify --new-bundle-format=false --key cosign.pub "${base}"
+
+keys=$(realpath -e -- "${UKI_KEY_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/niri-hardened/uki}")
+db_secrets=(
+  --secret "id=secureboot_key,src=${keys}/db/db.key"
+  --secret "id=secureboot_crt,src=${keys}/db/db.pem"
 )
 common=(--skip-unused-stages=false --security-opt=label=disable)
 
-# Mount the build context (repo root) as /run/src so chunkah's oci:/run/src/out
-# lands in the context directory as ./out and FROM oci:out can see it.
-# Matches secureblue's sealed-image workflow.
-volume_arg=(--volume "${PWD}:/run/src")
+# Only public material and build instructions enter the context. Keep
+# chunkah's writable output separate from the checkout and signing scripts.
+context=$(mktemp -d "${RUNNER_TEMP:-/var/tmp}/niri-build.XXXXXXXX")
+trap 'rm -rf -- "${context}"' EXIT
+mkdir -p "${context}"/uki/keys/{db,PCR} "${context}/out"
+cp -R uki/scripts uki/Containerfile.* "${context}/uki/"
+install -m 0644 "${keys}"/db/db.{der,pem} "${context}/uki/keys/db/"
+install -m 0644 "${keys}/PCR/PCR.pem" "${context}/uki/keys/PCR/"
+cd "${context}"
 
 buildah bud "${common[@]}" \
   --build-arg "BASE=${base}" \
   --tag "${image}-kernel:${base_tag}-uki" \
   --file uki/Containerfile.kernel .
 
-buildah bud "${common[@]}" "${secret_args[@]}" \
+buildah bud "${common[@]}" "${db_secrets[@]}" \
   --tag "${image}-systemd-boot:${base_tag}-uki" \
   --file uki/Containerfile.systemd-boot .
 
-buildah bud "${common[@]}" "${secret_args[@]}" \
-  "${volume_arg[@]}" \
+buildah bud "${common[@]}" "${db_secrets[@]}" \
   --tag "${image}-addons:${base_tag}-uki" \
   --file uki/Containerfile.addons .
 
@@ -44,17 +51,18 @@ buildah bud "${common[@]}" \
   --build-arg "BASE=${base}" \
   --build-arg "SYSTEMDBOOT=${image}-systemd-boot:${base_tag}-uki" \
   --build-arg "UKIADDONS=${image}-addons:${base_tag}-uki" \
-  "${volume_arg[@]}" \
+  --volume "${context}/out:/run/src/out" \
   --tag "${image}-base:${base_tag}-uki" \
   --file uki/Containerfile.base .
 
-buildah bud "${common[@]}" "${secret_args[@]}" \
+buildah bud "${common[@]}" "${db_secrets[@]}" \
+  --secret "id=pcr_key,src=${keys}/PCR/PCR.key" \
   --build-arg "BASE=${image}-base:${base_tag}-uki" \
   --build-arg "KERNEL=${image}-kernel:${base_tag}-uki" \
-  "${volume_arg[@]}" \
   --tag "${repo}:${base_tag}-uki" \
-  --tag "${repo}:uki" \
   --file uki/Containerfile.uki .
 
-buildah push "${repo}:${base_tag}-uki"
-buildah push "${repo}:uki"
+buildah push --digestfile "${context}/digest" "${repo}:${base_tag}-uki"
+sealed_digest=$(<"${context}/digest")
+[[ "${sealed_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+printf 'sealed=%s@%s\n' "${repo}" "${sealed_digest}" >>"${GITHUB_OUTPUT:-/dev/stdout}"

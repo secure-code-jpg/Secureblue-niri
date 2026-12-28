@@ -125,5 +125,8 @@ enable bootc-status.service
 enable bootc-upgrade.timer
 EOF
 systemctl preset-all --preset-mode=enable-only
+# CoreOS defaults to multi-user.target. graphical.target pulls in greetd
+# through the display-manager.service alias enabled by the recipe.
+systemctl set-default graphical.target
 
 mkdir -p /boot/EFI/Linux

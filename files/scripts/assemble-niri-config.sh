@@ -8,6 +8,6 @@ out=/etc/niri/config.kdl
 mkdir -p /etc/niri
 cat "${dir}"/*.kdl > "${out}"
 grep -q 'xwayland-satellite' "${out}"
-grep -q 'first-password.sh' "${out}"
+grep -q 'before-sleep" "swaylock -f"' "${out}"
 grep -q 'block-out-from' "${out}"
 rm -rf "${dir}"
