@@ -2,11 +2,7 @@
 # Unofficial derivative. Not a secureblue image.
 # The bootable ref is the sealed UKI tag (:uki), produced after this recipe.
 name: niri-main-hardened
-description: >
-  Intel-only Niri session on secureblue's securecore hardening.
-  Rust compositor, greeter, terminal, and secret service.
-  No GNOME shell, KDE, NVIDIA, Xwayland, Bluetooth, or printing.
-  Shipped as a signed UKI.
+description: "Intel-only Niri session on secureblue securecore hardening. Rust compositor, greeter, terminal, and secret service. No GNOME shell, KDE, NVIDIA, Xwayland, Bluetooth, or printing. Shipped as a signed UKI."
 
 base-image: ghcr.io/secureblue/securecore-main-hardened
 image-version: latest
