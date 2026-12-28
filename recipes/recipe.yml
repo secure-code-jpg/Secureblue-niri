@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
 # Unofficial derivative. Not a secureblue image.
-# The bootable ref is the sealed UKI tag (:uki), produced after this recipe.
+# securecore-main-hardened + Niri session. No extra exclusions.
 name: niri-main-hardened
-description: "Intel-only Niri session on secureblue securecore hardening. Rust compositor, greeter, terminal, and secret service. No GNOME shell, KDE, NVIDIA, Xwayland, Bluetooth, or printing. Shipped as a signed UKI."
+description: "Niri session on secureblue securecore-main-hardened."
 
 base-image: ghcr.io/secureblue/securecore-main-hardened
 image-version: latest
@@ -18,29 +18,10 @@ modules:
   - type: dnf
     install:
       install-weak-deps: false
-      exclude:
-        - xorg-x11-server-Xwayland
-        - xdg-desktop-portal-wlr
-        - gnome-keyring
-        - gnome-keyring-pam
-        - nautilus
-        - orca
-        - yelp
-        - gnome-shell
-        - gnome-software
-        - cups
-        - bluez
-        - avahi
-        - pam_yubico
-        - yubikey-manager
-        - usbguard-notifier
       packages:
-        # Rust session. Bar, launcher, notifier, and lock have no Fedora Rust package.
-        # xwayland-satellite and geoclue2 are required by niri / xdg-desktop-portal;
-        # their services are masked so they do not run.
+        # Niri session. Dependencies (including xwayland-satellite, geoclue2,
+        # portals, PipeWire, fonts, etc.) are left to the base and normal dnf.
         - niri
-        - xwayland-satellite
-        - geoclue2
         - greetd
         - alacritty
         - oo7-daemon
@@ -80,17 +61,12 @@ modules:
   - type: script
     scripts:
       - install-trivalent.sh
-      - strip-x11.sh
-      - mask-listeners.sh
+      - assemble-niri-config.sh
 
   - type: files
     files:
       - source: system
         destination: /
-
-  - type: script
-    scripts:
-      - assemble-niri-config.sh
 
   - type: systemd
     system:
@@ -98,9 +74,6 @@ modules:
         - greetd.service
         - usbguard.service
         - niri-hardened-usbguard-init.service
-      masked:
-        - geoclue.service
-        - xwayland-satellite.service
     user:
       enabled:
         - pipewire.service
