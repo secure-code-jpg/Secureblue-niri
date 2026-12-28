@@ -1,0 +1,1 @@
+$(cat /tmp/preflight-image.sh)
