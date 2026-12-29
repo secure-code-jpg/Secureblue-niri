@@ -1,7 +1,7 @@
 name: bluebuild
 on:
   schedule:
-    - cron: "00 08 * * *"
+    - cron: "17 08 * * *"
   push:
     branches: [main]
     paths-ignore:
@@ -15,20 +15,30 @@ jobs:
   bluebuild:
     name: Build userspace image
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.base.outputs.digest }}
     steps:
       - name: Build Custom Image
-        uses: blue-build/github-action@c295af864f2802fc6aea227507af43d35823db81 # v1.13.0
+        uses: blue-build/github-action@3a328f18d881fbaeacabc338776775a6c12057a8 # v1.15.1
         with:
           recipe: recipe.yml
+          digestfile: ${{ github.event_name != 'pull_request' && format('{0}/niri-digests.json', runner.temp) || '' }}
           push: ${{ github.event_name != 'pull_request' }}
           cosign_private_key: ${{ github.event_name != 'pull_request' && secrets.SIGNING_SECRET || '' }}
           registry_token: ${{ github.event_name != 'pull_request' && github.token || '' }}
           pr_event_number: ${{ github.event.number }}
           maximize_build_space: true
+      - name: Select the userspace digest from this build
+        if: github.event_name != 'pull_request'
+        id: base
+        run: |
+          digest=$(jq -er '.["ghcr.io/secure-code-jpg/niri-main-hardened:latest"]' "$RUNNER_TEMP/niri-digests.json")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   seal:
     name: Seal UKI
@@ -38,9 +48,66 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/seal-uki.yml
+    with:
+      base_digest: ${{ needs.bluebuild.outputs.digest }}
     secrets:
       UKI_DB_KEY: ${{ secrets.UKI_DB_KEY }}
       UKI_DB_CRT: ${{ secrets.UKI_DB_CRT }}
       UKI_PCR_KEY: ${{ secrets.UKI_PCR_KEY }}
       SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
       COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+
+  provenance:
+    needs: seal
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: slsa-framework/actions/.github/workflows/attest_actions.yml@319b4deaa17afa912337a6f797b78fbe611eaf0a # v0.2.3
+    with:
+      build-from-source: false
+      version: v0.1.4
+      watch-jobs: Build signed UKI image
+      collect-artifacts: false
+      subjects: ${{ needs.seal.outputs.digest }}
+      artifact-name: uki-provenance
+
+  publish:
+    needs: [seal, provenance]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.5.0
+      - uses: slsa-framework/actions/install/verifier@319b4deaa17afa912337a6f797b78fbe611eaf0a # v0.2.3
+        with:
+          version: v0.1.4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uki-provenance
+          path: provenance
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Attach provenance and verify it before advancing the install tag
+        env:
+          DIGEST: ${{ needs.seal.outputs.digest }}
+        run: |
+          set -euo pipefail
+          repo=ghcr.io/secure-code-jpg/niri-main-hardened
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          proof=$(oras attach --artifact-type application/vnd.in-toto.provenance+dsse \
+            --format go-template --template '{{.digest}}' "$repo@$DIGEST" \
+            provenance/provenance.intoto.json:application/vnd.dsse.envelope.v1+json)
+          oras tag "$repo@$proof" "${DIGEST/:/-}-provenance"
+          bash files/system/usr/libexec/niri-hardened/verify-uki.sh "$DIGEST"
+          oras tag "$repo@$DIGEST" uki
+          echo "Published $repo:uki at $DIGEST" >> "$GITHUB_STEP_SUMMARY"

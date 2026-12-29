@@ -79,6 +79,20 @@ The default session locks after two minutes of inactivity and before suspend. Th
 
 The image's public certificate is at `/usr/share/niri-hardened/uki/keys/db.der`. Verify it against the publisher's trusted certificate before enrollment. Enroll it in the firmware db, configure a Platform Key you control and turn Secure Boot enforcement on.
 
+## Automatic updates
+
+On an unmetered connection, `bootc-upgrade.timer` checks about one hour after boot, eight hours after each run and at 04:00 local time, with up to ten minutes of jitter. Updates are staged in the background. Reboot when convenient to use them. A pending update or rollback is left alone.
+
+The updater follows `ghcr.io/secure-code-jpg/niri-main-hardened:uki`. It verifies signed SLSA Level 3 provenance for the exact digest from this repository's `main` build. Then `bootc` stages that digest with the container signature policy enforced. The deployment can show an `@sha256:…` reference after updating. Use the service for manual checks so that the same verification runs every time.
+
+```bash
+systemctl list-timers bootc-upgrade.timer
+run0 systemctl start bootc-upgrade.service
+bootc status
+```
+
+For details, run `run0 journalctl -u bootc-upgrade.service -n 40`. If an older installation reports an unknown image reference from secureblue's verifier, use a trusted checkout of this repository to run `run0 bash files/system/usr/libexec/niri-hardened/upgrade.sh` once, then reboot into the new deployment. Keep the original image signing key and signature policy in place. Do not rerun the disk installer for an upgrade.
+
 ## Security and session defaults
 
 | Component | Configuration |
@@ -94,7 +108,7 @@ The image's public certificate is at `/usr/share/niri-hardened/uki/keys/db.der`.
 
 ## Publishing the image
 
-Publish from `main`. Pull request builds receive no signing key. The sealing job verifies the userspace digest, signs the UKI and systemd-boot, then signs the pushed image digest with Cosign. The `:latest-uki` tag is written before the signature is verified, so use `:uki` for installs.
+The [bluebuild workflow](https://github.com/secure-code-jpg/Secureblue-niri/actions/workflows/build.yml) runs on changes to `main`, daily at 08:17 UTC and on manual dispatch. Pull request builds receive no signing key. The sealing job verifies the userspace digest from that run, signs the UKI and systemd-boot, then signs and verifies the image digest with Cosign. A separate job attests the sealed image. Publication runs the same provenance verifier as the PC before moving `:uki`. Never install the intermediate `:latest-uki` tag.
 
 Configure these GitHub Actions secrets once and keep the signing keys stable across updates.
 

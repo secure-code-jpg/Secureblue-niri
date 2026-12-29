@@ -12,7 +12,10 @@ if [[ ! "${owner}" =~ ^[a-zA-Z0-9-]+$ || "${image}" != niri-main-hardened ||
 fi
 
 repo="ghcr.io/${owner,,}/${image}"
-digest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${repo}:${base_tag}")
+digest=${BASE_DIGEST:-}
+if [[ -z "$digest" && -z "${CI:-}" ]]; then
+  digest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${repo}:${base_tag}")
+fi
 [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
 base="${repo}@${digest}"
 cosign verify --new-bundle-format=false --key cosign.pub "${base}"

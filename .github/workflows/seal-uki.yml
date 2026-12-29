@@ -1,6 +1,13 @@
 name: seal-uki
 on:
   workflow_call:
+    inputs:
+      base_digest:
+        type: string
+        required: true
+    outputs:
+      digest:
+        value: ${{ jobs.seal.outputs.digest }}
     secrets:
       UKI_DB_KEY:
         required: true
@@ -12,11 +19,6 @@ on:
         required: true
       COSIGN_PASSWORD:
         required: false
-  workflow_dispatch:
-    inputs:
-      base_tag:
-        type: string
-        default: latest
 permissions:
   contents: read
   packages: write
@@ -24,7 +26,9 @@ jobs:
   seal:
     name: Build signed UKI image
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    outputs:
+      digest: ${{ steps.sign.outputs.digest }}
     concurrency: seal-uki-production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,7 +50,7 @@ jobs:
       - name: Seal
         id: seal
         env:
-          BASE_TAG: ${{ inputs.base_tag || 'latest' }}
+          BASE_DIGEST: ${{ inputs.base_digest }}
           UKI_DB_KEY: ${{ secrets.UKI_DB_KEY }}
           UKI_DB_CRT: ${{ secrets.UKI_DB_CRT }}
           UKI_PCR_KEY: ${{ secrets.UKI_PCR_KEY }}
@@ -59,7 +63,8 @@ jobs:
           unset UKI_DB_KEY UKI_DB_CRT UKI_PCR_KEY
           bash uki/seal.sh
 
-      - name: Sign the pushed digest
+      - name: Sign and verify the pushed digest
+        id: sign
         env:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
@@ -68,11 +73,6 @@ jobs:
           # Use the signature attachment format read by containers/image.
           cosign sign --yes --key env://SIGNING_SECRET \
             --new-bundle-format=false --use-signing-config=false "$SEALED"
-
-      - name: Publish the signed install tag
-        env:
-          SEALED: ${{ steps.seal.outputs.sealed }}
-        run: |
-          set -euo pipefail
+          unset SIGNING_SECRET COSIGN_PASSWORD
           cosign verify --new-bundle-format=false --key cosign.pub "$SEALED"
-          skopeo copy --preserve-digests "docker://$SEALED" "docker://${SEALED%@*}:uki"
+          echo "digest=${SEALED##*@}" >> "$GITHUB_OUTPUT"
