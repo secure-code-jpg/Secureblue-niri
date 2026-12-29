@@ -12,10 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Prune old niri-main-hardened versions
-        uses: vlaurin/action-ghcr-prune@v0.6.0
+        uses: vlaurin/action-ghcr-prune@0cf7d39f88546edd31965acba78cdcb0be14d641 # v0.6.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          organization: secure-code-jpg
+          user: ${{ github.repository_owner }}
           container: niri-main-hardened
           dry-run: false
           keep-younger-than: 7

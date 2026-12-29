@@ -38,9 +38,9 @@ RUN --mount=type=tmpfs,target=/run \
     --mount=type=secret,id=secureboot_crt \
     --mount=type=secret,id=pcr_key \
     --mount=type=bind,from=rootfs,src=/,target=/run/target,ro \
-    --mount=type=bind,target=/run/src,ro \
     --mount=type=bind,from=scripts,src=/,target=/run/scripts \
     bash /run/scripts/uki.sh
 
 FROM rootfs as final
+# preflight-image.sh checks this final layer before allowing disk erasure.
 COPY --from=sealed-uki /boot/EFI/Linux /boot/EFI/Linux
