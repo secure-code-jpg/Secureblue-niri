@@ -38,14 +38,15 @@ RUN --mount=type=bind,from=scripts,src=/,target=/run/scripts \
     bash /run/scripts/remove-kernel-initrd.sh
 
 FROM quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523 AS chunkah
+# Chunkah must create the OCI layout itself inside the writable out/ mount.
 RUN --mount=from=rootfs,src=/,target=/chunkah,ro \
     chunkah build \
         --max-layers 256 \
         --prune /ostree \
         --prune /sysroot/ostree \
-        --output oci:/run/src/out
+        --output oci:/run/src/out/rootfs
 
-FROM oci:out as rootfs-chunked
+FROM oci:out/rootfs as rootfs-chunked
 LABEL containers.bootc 1
 ENV container=oci
 STOPSIGNAL SIGRTMIN+3
