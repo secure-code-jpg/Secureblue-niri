@@ -20,7 +20,7 @@ RUN --mount=type=tmpfs,target=/run \
     --mount=type=bind,from=scripts,src=/,target=/run/scripts \
     bash /run/scripts/rebuild-initrd.sh
 
-FROM docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c as sealed-uki
+FROM docker.io/library/fedora:46@sha256:78bb31de333664aa76c4bf54306791cd294c0bd4fbcfc4346e2286261de544c4 as sealed-uki
 RUN --mount=type=tmpfs,target=/run \
     --mount=type=tmpfs,target=/tmp \
     --mount=type=tmpfs,target=/var \
